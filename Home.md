@@ -66,6 +66,12 @@ doWorkInThread(void* client):
 When CTRL-C is pressed, the application recevies `fnHandlerOnAbortCommand()`  
 Cancel the async work and call `EsriPromptTerminal()` once it has been fully canceled.
 
+##Internal Commands
+libESRI also provides built-in internal commands.  
+Internal commands have priority over application commands.  
+This means that an application can not use these command names:
+- `memstat`
+
 ## Multiple async commands
 Is a logical combination: start an async worker but call `EsriPromptTerminal()` anyway.  
 With the terminal re-enabled, the user can start more async commands.  
