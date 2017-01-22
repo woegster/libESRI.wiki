@@ -4,8 +4,7 @@ As with any library that has a pure C interface, two methos exist
 - Load the dynamic library during runtime, find the functions and call them
 
 # libESRI
-## Concepts
-### Instances  
+## Instances  
 An instance represents libESRI and there can be multiple instances per application.  
 - Create an instance with `EsriCreateInstance()` - it returns a `void*`
 - Set the callbacks, see Callbacks
@@ -16,49 +15,53 @@ An instance represents libESRI and there can be multiple instances per applicati
 Callbacks are used to communicate with the application.  
 All callbacks are optional, meaning that a nullptr can be passed instead of a function.
 
-
-Currently 6 callbacks are used
-- `OnProvideWelcomeMessage` when a new client connects  
-   Always the first callback to be called.  Called only once.  
-   Return a pointer to a string that will be displayed to the client.
-- `OnGetCurrentDirectory` when a client connects, after the welcome message was sent
-   My be called multiple times.  
-   Is actually the prompt text and has little todo with directories
-- `OnProvideCommands` for autocompleting
-   Return a pointer to `;`-seperated list of commands.  May be called multiple times.  
-   Will be used in autocompletition of the tellnet
-- `OnCommitCommand` when the client pressed enter
-   The heart of libESRI.  Provides a string of the text that was entered.  
-   Provides the `void* terminal` to communicate with the client
-- `OnExit` - when a client disconnects  
-   Called only once.
-   No more callbacks will be called for this client afterwards.
-- `fnHandlerOnAbortCommand` when CTRL-C is pressed  
-   Cancel your async work an call `EsriPromptTerminal()` to re-enable the terminal
+| Callback | when | also provides | should return |
+| ------------- |-------------|-----|-----|
+| `OnProvideWelcomeMessage` | first and once on new client |  | string for the welcome text |
+| `OnGetCurrentDirectory` | once after a client connects |  | string for the prompt text |
+| `OnProvideCommands` | once after a client connects |  | string to autocomplete commands |
+| `OnCommitCommand` | enter is pressed | string of the entire commandline | |
+| `OnAbortCommand` | CTRl-C is pressed | | |
+| `OnExit` | a client disconnects |  | |
 
 All callbacks provide at least two parameter
 - `void* handler` to identify which client is meant
 - `void* userData` specified by the application
 
-Callbacks are set with `EsriSetHandlersForInstance()` **BEFORE** `EsriStartInstance()`  
-This method takes a lot of parameter, in order
-- `void* instance` instance to configure
-- `void* userData` pointer provided by the application
-- `fnHandlerOnProvideWelcomeMessage` self-explaining
-- `fnHandlerOnGetCurrentDirectory` self-explaining
-- `fnHandlerOnProvideCommands` self-explaining
-- `fnHandlerOnCommitCommand` self-explaining
-- `fnHandlerOnExit` self-explaining
+Callbacks are set with `EsriSetHandlersForInstance()` **BEFORE** `EsriStartInstance()`
+
+## Autcomplete
+Thanks to ntshell, libESRI can provide autocomplete with TAB for telnet clients.  
+libESRI will call `OnProvideCommands()` to get all commands it should 'know' for autocompletition.  
+This is a ';' seperated string of all commands.  
+For example:  The application can `close` and `open`, then the string would be `close;open`  
+*See the Limitations section*
 
 ## Sync Commands
-When `fnHandlerOnProvideCommands` is called, call `EsriPromptTerminal()` when processing has finished.  
-This will most likely before the `return` of the callback.
+When `OnCommitCommand` is called, call `EsriPromptTerminal()` inside the callback.  
+```
+OnCommitCommand():
+  doWork();
+  EsriPromptTerminal();
+  return;
+```
 
 ## Async command
-When `fnHandlerOnProvideCommands` is called, do not call `EsriPromptTerminal()`  
+When `OnCommitCommand` is called, do not call `EsriPromptTerminal()`  
 This enters command mode of the terminal, where all input is ignored.  
 When the async task is finished, call `EsriPromptTerminal()` to re-enable the terminal
 
+```
+OnCommitCommand(void* client):
+  new thread(doWorkInThread(client));
+  return;
+
+doWorkInThread(void* client):
+  DoWork();
+  EsriPromptTerminal(client);
+```
+
+**Be aware** that when `OnExit()` is called for the `void* client`, the handle will no longer be valid!
 
 When CTRL-C is pressed, the application recevies `fnHandlerOnAbortCommand()`  
 Cancel the async work and call `EsriPromptTerminal()` once it has been fully canceled.
@@ -69,11 +72,8 @@ With the terminal re-enabled, the user can start more async commands.
 Make sure that the calls to `EsriSendToTerminal()` and are synchronized on the application side since they are not in libESRI.
 
 ## Communicating with the client
-Sending data to the client is only possible inside the `fnHandlerOnCommitCommand` callback.  
-This is because it's the only callback which provides the `void* terminal` pointer.  
-Call `EsriSendToTerminal(void* terminal, const char* messageLength, int messageSize)` to send text to the client
-
-To re-enable the terminal after a command has been received, use `EsriPromptTerminal()`
+Sending text to the client is done by calling `EsriSendToTerminal(void* client, string text)`  
+This should be done when the terminal is disable, which is between `OnCommitCommand()` and a call to `EsriPromptTerminal()`  
 
 ## Linebreaks in strings
 libESRI inserts linebreak in the welcome message and after every commit command.  
@@ -103,3 +103,11 @@ It will also join all client threads.
 `EsriDeleteInstance()` will call `WSACleanup()`  
 This should work since these calls are reference counted.  
 Meaning: Deleting an instance of ESRI *should not* unload Winsock from the host application when it's loaded somewhere else.
+
+## Limitations
+| What | Limit | defined by | in file |
+| ------------- |-------------|-----|-----|
+| line length in telnet | 64 | NTCONF_EDITOR_MAXLEN | 3rdparty/ntshell/ntconf.h |
+| telnet command history | 8 | NTCONF_HISTORY_DEPTH | 3rdparty/ntshell/ntconf.h |
+| autocomplete entires | 8 | TEXTCOMPLE_MAXENTRIES | 3rdparty/ntshell/text_complete.h |
+| length of one autocomplete command | 32 | TEXTCOMPLETE_MAXLEN | 3rdparty/ntshell/text_complete.h |
